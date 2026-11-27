@@ -1,0 +1,129 @@
+# =====================================================================
+# .gitignore —— AC696N_soundbox（杰理 BR25 / AC6969A）工程
+# 屏蔽 make 与 Code::Blocks 编译产生的中间文件、链接产物及下载烧录产物
+# 依据：Makefile（pre_build / LINK / download.bat 后处理）、
+#       AC696N_soundbox.cbp、cpu/br25/tools/download.c
+# 注意：本文件不支持行尾注释，说明文字一律单独成行
+# =====================================================================
+
+# ---------------- 1. 编译中间目录 ----------------
+# make 的 BUILD_DIR（内含 *.o / *.d）
+/objs/
+# Code::Blocks 的 object_output = obj/Release/
+/obj/
+
+# ---------------- 2. 编译中间文件（通配） ----------------
+*.o
+*.d
+*.obj
+# LLVM LTO 中间位码
+*.bc
+
+# ---------------- 3. 链接与后处理产物（cpu/br25/tools/） ----------------
+# 最终 ELF 及其派生文件：sdk.elf / sdk.elf.o / sdk.elf.0.*.bc /
+# sdk.elf.objs.txt / sdk.elf.resolution.txt
+/cpu/br25/tools/sdk.elf*
+# 链接器 map
+/cpu/br25/tools/sdk.map
+# objdump 生成的符号表
+/cpu/br25/tools/symbol_tbl.txt
+# 由 download.c 预处理生成（pre_build 步骤）
+/cpu/br25/tools/download.bat
+
+# 分段 bin：objcopy 分段导出、remove_tailing_zeros 裁剪、最终拼接 app.bin
+# 例外保留 SDK 自带的输入文件：br25loader.bin、ota*.bin
+/cpu/br25/tools/*.bin
+!/cpu/br25/tools/br25loader.bin
+!/cpu/br25/tools/ota*.bin
+
+# ---------------- 4. 下载/烧录产物（各配置输出目录） ----------------
+# download.bat 拷入或运行 isd_download / ufw_maker / json_to_res 生成
+/cpu/br25/tools/soundbox/*/app.bin
+/cpu/br25/tools/soundbox/*/br25loader.bin
+/cpu/br25/tools/soundbox/*/uboot.boot
+/cpu/br25/tools/soundbox/*/ota.bin
+/cpu/br25/tools/soundbox/*/eq_cfg_hw.bin
+/cpu/br25/tools/soundbox/*/script.ver
+/cpu/br25/tools/soundbox/*/jl_isd.*
+/cpu/br25/tools/soundbox/*/update.ufw
+/cpu/br25/tools/soundbox/*/update_*.ufw
+/cpu/br25/tools/soundbox/*/md5.bin
+/cpu/br25/tools/soundbox/*/config.dat
+/cpu/br25/tools/soundbox/*/null
+
+# 蓝牙配置分支的同类产物（本工程当前未启用该分支，预留）
+/cpu/br25/tools/bluetooth/*/app.bin
+/cpu/br25/tools/bluetooth/*/br25loader.bin
+/cpu/br25/tools/bluetooth/*/jl_isd.*
+/cpu/br25/tools/bluetooth/*/update.ufw
+/cpu/br25/tools/bluetooth/*/update_*.ufw
+
+# isd_download 解包时产生的临时文件（脚本结束会自动删除，异常中断时残留）
+# 注意：只匹配配置目录第一层，不会误伤 提示音/、extra_tones/ 下的音源
+/cpu/br25/tools/soundbox/*/*.mp3
+/cpu/br25/tools/soundbox/*/*.PIX
+/cpu/br25/tools/soundbox/*/*.TAB
+/cpu/br25/tools/soundbox/*/*.res
+/cpu/br25/tools/soundbox/*/*.sty
+
+# ---------------- 5. 预处理（pre_build）生成文件 ----------------
+# 由 sdk_ld.c 生成（链接脚本）
+/cpu/br25/sdk.ld
+# 由 sdk_used_list.c 生成
+/cpu/br25/sdk_used_list.used
+# 由 section.c 生成
+/apps/soundbox/movable/section.txt
+# 注：同目录的 exclude.txt、funcname.txt 是源文件，需纳入版本管理
+
+# ---------------- 6. Code::Blocks 自动生成 ----------------
+# 依赖缓存 AC696N_soundbox.depend（约 1.7 MB）
+*.depend
+# 窗口布局 AC696N_soundbox.layout
+*.layout
+# 注：*.cbp 工程文件是源文件，需纳入版本管理
+
+# ---------------- 7. 系统 / 编辑器临时文件 ----------------
+Thumbs.db
+desktop.ini
+.DS_Store
+*~
+*.swp
+*.swo
+
+# =====================================================================
+# 用户自定义屏蔽 —— 以下均为示例（默认注释掉），按实际需要取消注释或增删
+# =====================================================================
+#
+# 示例 1：屏蔽整个目录
+# /.vscode/
+# /docs/内部资料/
+# /本地备份/
+#
+# 示例 2：屏蔽单个文件
+# /脚位和功能-副本.md
+# /apps/soundbox/board/br25/board_ac696x_demo/private_cfg.h
+#
+# 示例 3：按扩展名屏蔽（全工程生效）
+# *.log
+# *.tmp
+# *.bak
+# *.zip
+#
+# 示例 4：屏蔽某类文件，但保留其中需要的例外
+# （注意：! 反向规则必须写在屏蔽规则之后才生效）
+# /tools/utils/*.exe
+# !/tools/utils/fixbat.exe
+#
+# 示例 5：反向放行——把上面已被忽略的某个文件重新纳入版本管理
+# !/cpu/br25/tools/soundbox/standard/update.ufw
+
+.agents/
+.obsidian/
+
+
+
+
+# 模拟器导出产物（GIF 等，体积大，不入库）
+/user_application/simulator/exports/
+# ---------------- 杰理工具链/烧录工具（本地保留，不进仓库） ----------------
+*.exe

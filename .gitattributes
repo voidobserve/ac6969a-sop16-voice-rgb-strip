@@ -1,0 +1,21 @@
+# 统一换行符：仓库内一律 LF，检出时按平台/类型处理
+* text=auto eol=lf
+
+# Windows 批处理必须是 CRLF，否则 cmd 可能出错
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+
+# 二进制文件：不要做换行符转换，也不要尝试 diff
+*.exe   binary
+*.dll   binary
+*.a     binary
+*.lib   binary
+*.bin     binary
+*.pyd   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
