@@ -143,6 +143,26 @@ typedef struct Segment_runtime { // 16 bytes
 
 //    timer(void),
 void  WS2812FX_init(uint16_t num_leds, uint8_t type);
+
+/* ===== 声控钩子（本移植版新增，实现见 ws2812fx2.c）=====
+ * 库只在 next_time 到期时才重画，而 next_time 已按旧速度排好；
+ * 这三个函数让"这一拍"立刻作用到画面上，效果函数本身不用改。
+ * 注意三个效果里字段语义不同，**不能混用**：
+ *   呼吸 colorful_lights_breathing：counter_mode_step = 亮度相位，aux_param = 颜色索引
+ *   跳变 colorful_lights_jump     ：counter_mode_step = 颜色索引，aux_param 未用
+ *   暴闪 colorful_lights_flash    ：counter_mode_step = 颜色索引，aux_param = 亮/灭相位
+ * 所以：
+ *   呼吸用 WS2812FX_breath_restart（只清亮度相位，颜色不动）
+ *   跳变/暴闪用 WS2812FX_beat_step（颜色索引 +1）
+ */
+void WS2812FX_kick(uint8_t seg_no);
+void WS2812FX_breath_restart(uint8_t seg_no);
+void WS2812FX_beat_step(uint8_t seg_no);
+
+/** 只读调试：取出某段的 counter_mode_step / aux_param / 颜色数 / 段速度 */
+void WS2812FX_debug_seg(uint8_t seg_no, uint16_t *step, uint16_t *aux, uint16_t *cn,
+                        uint16_t *speed);
+
 void
   WS2812FX_service(void),
   WS2812FX_start(void),

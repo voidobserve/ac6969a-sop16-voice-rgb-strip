@@ -67,6 +67,99 @@ static uint8_t _num_segments = 0;          // number of configured segments in t
 
 
 
+/* ===== 声控钩子：让"拍"立刻作用到画面上 =====
+ * 背景：库只在 `now >= _seg_rt->next_time` 时才重画一帧，而 next_time 已经按旧速度
+ * 排好了（跳变会排到 2 秒后）。只改 _seg->speed 的话，敲击要等到下一次排期才生效，
+ * 现场表现就是"敲了但画面没反应"。
+ * 下面三个函数只碰运行时状态，不改任何效果函数本身。
+ */
+
+/** 找到某个段号对应的运行时结构（_segment_runtimes 是按活动表下标排的，不是段号） */
+static Segment_runtime *seg_runtime_of(uint8_t seg_no)
+{
+  uint8_t i;
+
+  for(i = 0; i < _active_segments_len; i++) {
+    if(_active_segments[i] == seg_no) {
+      return &_segment_runtimes[i];
+    }
+  }
+  return NULL;
+}
+
+/** 按段号取段结构（`_segments[]` 就是按段号索引的，直接用下标） */
+static Segment *seg_of(uint8_t seg_no)
+{
+  if(seg_no < _segments_len) {
+    return &_segments[seg_no];
+  }
+  return NULL;
+}
+
+/** 1. 立即出帧：置触发标志，下一次 service 跳过 next_time 等待 */
+void WS2812FX_kick(uint8_t seg_no)
+{
+  (void)seg_no;
+  _triggered_by_colorful_lights = 1u;
+}
+
+/**
+ * 2. 呼吸专用：只把**亮度相位**清零，绝不动颜色索引。
+ *    呼吸里 counter_mode_step = 亮度相位、aux_param = 颜色索引，
+ *    所以这里 only 清 counter_mode_step（下一次从"黑"重新起亮 = 一次快速呼吸）。
+ */
+void WS2812FX_breath_restart(uint8_t seg_no)
+{
+  Segment_runtime *rt = seg_runtime_of(seg_no);
+
+  if(rt != NULL) {
+    rt->counter_mode_step = 0u;   /* 呼吸：亮度相位 */
+    rt->next_time = 0u;
+  }
+  _triggered_by_colorful_lights = 1u;
+}
+
+/**
+ * 3. 跳变/暴闪专用：**颜色索引前进一格** + 回到亮相位 + 立即出帧。
+ *    这两个效果里 counter_mode_step = 颜色索引、aux_param = 亮/灭相位（flash 用），
+ *    所以不能像呼吸那样清零 counter_mode_step（那会每次都跳回第 0 个颜色）。
+ */
+void WS2812FX_beat_step(uint8_t seg_no)
+{
+  Segment_runtime *rt = seg_runtime_of(seg_no);
+  Segment *seg = seg_of(seg_no);
+
+  if((rt != NULL) && (seg != NULL)) {
+    if(seg->c_n != 0u) {
+      rt->counter_mode_step = (uint16_t)((rt->counter_mode_step + 1u) % seg->c_n);
+    }
+    rt->aux_param = 0u;   /* flash：回到"亮"相位 */
+    rt->next_time = 0u;
+  }
+  _triggered_by_colorful_lights = 1u;
+}
+
+/** 4. 只读调试接口：把某一段当前的运行时状态吐出来（判断"颜色到底有没有前进"） */
+void WS2812FX_debug_seg(uint8_t seg_no, uint16_t *step, uint16_t *aux, uint16_t *cn,
+                        uint16_t *speed)
+{
+  Segment_runtime *rt = seg_runtime_of(seg_no);
+  Segment *seg = seg_of(seg_no);
+
+  if(step != NULL) {
+    *step = (rt != NULL) ? (uint16_t)rt->counter_mode_step : 0u;
+  }
+  if(aux != NULL) {
+    *aux = (rt != NULL) ? (uint16_t)rt->aux_param : 0u;
+  }
+  if(cn != NULL) {
+    *cn = (seg != NULL) ? (uint16_t)seg->c_n : 0u;
+  }
+  if(speed != NULL) {
+    *speed = (seg != NULL) ? seg->speed : 0u;
+  }
+}
+
 /**
  * @brief ws2812的初始化
  *

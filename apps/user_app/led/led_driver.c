@@ -18,6 +18,7 @@
 #include "system/includes.h"
 #include "led_driver.h"
 #include "user_config.h"
+#include "asm/gpio.h"
 
 /* SDK 里这两个函数没有头文件声明，按 cpu/br25/mcpwm.c 的实际签名声明 */
 extern int timer_pwm_init(JL_TIMER_TypeDef *timer, uint32_t frequency, uint32_t duty,
@@ -37,13 +38,19 @@ typedef struct {
     uint32_t pin;
     uint16_t duty_0_10000;
     uint8_t is_enabled;
+    /**
+     * PWM 输出是否已经真正打开（CON 的 BIT(8)）。
+     * timer_pwm_init() 一返回就会置 BIT(8)，此时寄存器/引脚状态若有余量就会闪；
+     * 所以 init 之后立刻关掉，直到"第一次要输出非 0 占空比"才重新打开。
+     */
+    uint8_t output_enabled;
 } led_driver_channel_t;
 
-/** 通道表：顺序与 led_channel_t 一致 */
+/** 通道表：顺序与 led_channel_t 一致（定时器 / 编号 / 引脚 / 占空比 / 使能 / 输出已开） */
 static led_driver_channel_t led_driver_channels[LED_CHANNEL_NUM] = {
-    {JL_TIMER5, 5u, (uint32_t)LED_PIN_RED, 0u, 0u},
-    {JL_TIMER2, 2u, (uint32_t)LED_PIN_GREEN, 0u, 0u},
-    {JL_TIMER3, 3u, (uint32_t)LED_PIN_BLUE, 0u, 0u},
+    {JL_TIMER5, 5u, (uint32_t)LED_PIN_RED, 0u, 0u, 0u},
+    {JL_TIMER2, 2u, (uint32_t)LED_PIN_GREEN, 0u, 0u, 0u},
+    {JL_TIMER3, 3u, (uint32_t)LED_PIN_BLUE, 0u, 0u, 0u},
 };
 
 /** 当前亮度百分比（0 ~ 100），只在输出层缩放 */
@@ -105,6 +112,22 @@ int led_driver_init(void)
 #endif
 
         /*
+         * timer_pwm_init() 接管前，按"先高阻、写锁存 0、再切输出"的顺序把脚压到低：
+         * 如果先切输出、后写 0，而输出锁存器里残留的是 1，切输出那一刻引脚就会
+         * 驱动高电平把三极管打开一下（几条指令也足够看到白闪）。
+         *   1) DIE=0（模拟/高阻）→ 此时锁存值怎么写都不会输出到引脚
+         *   2) 关上下拉、写锁存 0
+         *   3) 切输出（此刻锁存已经是 0，引脚直接是低）
+         *   4) DIE=1 交回数字功能，给 timer_pwm_init() 接管
+         */
+        gpio_set_die(led_driver_channels[index].pin, 0);
+        gpio_set_pull_up(led_driver_channels[index].pin, 0);
+        gpio_set_pull_down(led_driver_channels[index].pin, 0);
+        gpio_write(led_driver_channels[index].pin, 0);
+        gpio_set_direction(led_driver_channels[index].pin, GPIO_OUT);
+        gpio_set_die(led_driver_channels[index].pin, 1);
+
+        /*
          * output_ch 传 -1：三路都用 timer 的原生脚，不占输出通道。
          * 这一路失败就打印并跳过，不让整个灯效停摆（SDK 内部可能 ASSERT，
          * 但返回值非 0 时我们只放弃这一路）。
@@ -117,12 +140,39 @@ int led_driver_init(void)
         }
         led_driver_channels[index].is_enabled = 1u;
         enabled_count++;
+
+        /*
+         * timer_pwm_init() 内部会把 CON.BIT(8)（PWM 输出使能）置起来，此刻引脚
+         * 立刻由定时器驱动。寄存器/引脚状态的任何残留都会在这一瞬间冒出来，
+         * 所以这里马上关掉输出、把占空比写 0：引脚回到普通 GPIO 低电平，
+         * 直到第一次真要输出非 0 占空比时（led_driver_set_duty）才重新打开。
+         */
+        led_driver_channels[index].timer->CON &= ~BIT(8);
         set_timer_pwm_duty(led_driver_channels[index].timer, 0u);
+        led_driver_channels[index].output_enabled = 0u;
     }
 
     if (enabled_count == 0u) {
         USER_BOOT_LOG("pwm all fail");
         return LED_ERR_PARAM;
+    }
+
+    /*
+     * 统一兜一次黑帧：三路都初始化完之后，把所有已使能通道的占空比再压到 0，
+     * 并走一遍 led_driver_show(全 0) 把"硬件状态 = 全灭"这件事定死
+     * （output_enabled 仍为 0，所以这一步不会打开 PWM 输出，只是写寄存器）。
+     */
+    for (index = 0u; index < (uint8_t)LED_CHANNEL_NUM; index++) {
+        if (led_driver_channels[index].is_enabled != 0u) {
+            led_driver_channels[index].duty_0_10000 = 0u;
+            set_timer_pwm_duty(led_driver_channels[index].timer, 0u);
+        }
+    }
+
+    {
+        static const uint8_t led_driver_black[LED_CHANNEL_NUM] = { 0u, 0u, 0u };
+
+        led_driver_show(led_driver_black, (uint16_t)LED_CHANNEL_NUM);
     }
     return LED_OK;
 }
@@ -152,15 +202,45 @@ void led_driver_set_duty(led_channel_t channel, uint16_t duty_0_10000)
     if (duty >= LED_DUTY_FULL) {
         /* 满占空比：直接写 PRD+1，避免厂商驱动把通道关掉 */
         slot->timer->PWM = slot->timer->PRD + 1u;
-        return;
+    } else {
+        set_timer_pwm_duty(slot->timer, (uint32_t)duty);
     }
-    set_timer_pwm_duty(slot->timer, (uint32_t)duty);
+
+    /*
+     * 先写占空比、再打开输出：
+     * 只有真的要输出非 0 占空比时才置 CON.BIT(8)，所以 init 阶段（全 0）三路
+     * 始终是普通 GPIO 低电平，不会出现"PWM 一使能就冒一下"的毛刺。
+     */
+    if ((duty != 0u) && (slot->output_enabled == 0u)) {
+        slot->timer->CON |= BIT(8);
+        slot->output_enabled = 1u;
+    }
 }
 
 void led_driver_hold_output(uint8_t on)
 {
     led_driver_output_hold = (on != 0u) ? 1u : 0u;
 }
+
+/**
+ * 通道交换映射：输出通道 → 取哪个颜色分量
+ * 用编译期常量表，运行时零开销（LED_CHANNEL_SWAP_MODE 见 user_config.h）
+ */
+static const uint8_t led_driver_swap_map[LED_CHANNEL_NUM] = {
+#if (LED_CHANNEL_SWAP_MODE == 1u)
+    /* 红绿互换 */
+    (uint8_t)LED_CHANNEL_GREEN, (uint8_t)LED_CHANNEL_RED, (uint8_t)LED_CHANNEL_BLUE,
+#elif (LED_CHANNEL_SWAP_MODE == 2u)
+    /* 绿蓝互换 */
+    (uint8_t)LED_CHANNEL_RED, (uint8_t)LED_CHANNEL_BLUE, (uint8_t)LED_CHANNEL_GREEN,
+#elif (LED_CHANNEL_SWAP_MODE == 3u)
+    /* 红蓝互换 */
+    (uint8_t)LED_CHANNEL_BLUE, (uint8_t)LED_CHANNEL_GREEN, (uint8_t)LED_CHANNEL_RED,
+#else
+    /* 不交换（默认） */
+    (uint8_t)LED_CHANNEL_RED, (uint8_t)LED_CHANNEL_GREEN, (uint8_t)LED_CHANNEL_BLUE,
+#endif
+};
 
 void led_driver_show(const uint8_t *pixels, uint16_t bytes)
 {
@@ -178,7 +258,13 @@ void led_driver_show(const uint8_t *pixels, uint16_t bytes)
     }
 
     for (index = 0u; index < (uint8_t)LED_CHANNEL_NUM; index++) {
-        uint8_t value = led_driver_dim(pixels[index]);
+        uint8_t source = led_driver_swap_map[index];
+        uint8_t value;
+
+        if (source >= (uint8_t)LED_CHANNEL_NUM) {
+            source = index;
+        }
+        value = led_driver_dim(pixels[source]);
 
         led_driver_set_duty((led_channel_t)index, led_driver_byte_to_duty(value));
     }

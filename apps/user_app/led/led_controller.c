@@ -123,19 +123,12 @@ void led_controller_init(void)
     led_context.scene_hold_ms = 0u;
     led_controller_set_default();
 
-    /* 1. 硬件：三路 PWM（失败与否都继续，各路细节由 led_driver 自己打日志） */
-    driver_result = led_driver_init();
-    USER_BOOT_LOG("5 driver init=%d", driver_result);
-    user_boot_beacon(5u); /* 信标 5：三路 PWM 初始化返回了（成功/失败都闪） */
-
     /*
-     * 2. 声控取样源（音频 ADC）——**这里不初始化**。
-     *    late_initcall 早于 app_init() 里的 audio_enc_init()，此刻音频子系统还没起来；
-     *    led_voice_init() 改由第一次 led_voice_handle() 惰性调用（内部本来就带重试），
-     *    这样即使音频没就绪，也只是"头一秒判不到音乐"，灯照常跑。
+     * 0. 参数先读（**在 PWM 初始化之前**）：
+     *    读 flash 要几毫秒，如果 PWM 已经初始化完、灯管处于某个不确定的占空比上，
+     *    这几毫秒就是可见的白闪时长。先读参数、再初始化 PWM，中间不留长间隔。
+     *    有存档就用存档，没有就用默认值（**先不写 flash**）。
      */
-
-    /* 3. 参数：有存档就用存档，没有就用默认值（**先不写 flash**） */
     (void)storage_service_init(&led_context.param, (uint16_t)sizeof(led_param_t));
     need_default = storage_service_load();
     USER_BOOT_LOG("6 storage load=%d", (int)need_default);
@@ -161,7 +154,18 @@ void led_controller_init(void)
     led_voice_set_sensitivity(led_context.param.sensitivity);
     led_driver_set_brightness(led_context.param.brightness);
 
-    /* 4. 动画库：一颗灯、内存顺序 R/G/B */
+    /* 1. 硬件：三路 PWM（失败与否都继续，各路细节由 led_driver 自己打日志） */
+    driver_result = led_driver_init();
+    USER_BOOT_LOG("5 driver init=%d", driver_result);
+    user_boot_beacon(5u); /* 信标 5：三路 PWM 初始化返回了（成功/失败都闪） */
+
+    /* 2. 声控取样源（音频 ADC）——**这里不初始化**。
+     *    late_initcall 早于 app_init() 里的 audio_enc_init()，此刻音频子系统还没起来；
+     *    led_voice_init() 改由第一次 led_voice_handle() 惰性调用（内部本来就带重试），
+     *    这样即使音频没就绪，也只是"头一秒判不到音乐"，灯照常跑。
+     */
+
+    /* 3. 动画库：一颗灯、内存顺序 R/G/B */
     WS2812FX_init((uint16_t)LED_PIXEL_COUNT, NEO_RGB);
     /*
      * 关掉库内的亮度缩放：setBrightness(255) 存进去的是 255+1 → uint8_t 回绕成 0，
@@ -170,8 +174,9 @@ void led_controller_init(void)
      */
     Adafruit_NeoPixel_setBrightness(255);
 
-    /* 5. 应用首个场景并让动画跑起来 */
+    /* 4. 应用首个场景 */
     (void)led_effect_set_scene(led_context.param.scene_id, led_context.param.speed);
+
     WS2812FX_running_flag_set();
     WS2812FX_show();
     user_boot_beacon(7u); /* 信标 7：动画库初始化 + 首个场景设置完成 */

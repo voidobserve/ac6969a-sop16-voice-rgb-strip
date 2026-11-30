@@ -62,14 +62,35 @@
 /* ==================================================================== */
 
 /** 12 脚 USBDP / PA2 / PA3，红灯经 Q1 低边开关；数值 = IO_PORTA_03 */
-#define LED_PIN_RED 3u
+#define LED_PIN_RED IO_PORTA_03
 /** 5 脚 PB3，绿灯经 Q2 低边开关；数值 = IO_PORTB_03 */
-#define LED_PIN_GREEN 19u
+#define LED_PIN_GREEN IO_PORTB_03
 /** 3 脚 PB5，蓝灯经 Q3 低边开关；数值 = IO_PORTB_05 */
-#define LED_PIN_BLUE 21u
+#define LED_PIN_BLUE IO_PORTB_05
+
+/**
+ * 判拍时的动画内部打印（`[beat] scene=.. step=.. aux=.. cn=.. speed=..`）：
+ * 只在串口调试打开时编译，用来确认"颜色索引到底有没有前进"。
+ */
+#if USER_DEBUG_UART_ENABLE
+#define WS2812FX_DEBUG_SEG 1
+#endif
 
 /** 1 = 高电平点亮（板上是 NPN 低边开关，非反相）；0 = 共阳直驱，需取反 */
 #define LED_ACTIVE_LEVEL 1
+
+/**
+ * 通道交换（现场线序补救，不用改硬件）：
+ *   0 = R→R, G→G, B→B（默认，PCB 定义一一对应）
+ *   1 = R→G, G→R, B→B（红绿互换）
+ *   2 = R→R, G→B, B→G（绿蓝互换）
+ *   3 = R→B, G→G, B→R（红蓝互换）
+ *
+ * 如果开机第一次呼吸显示的颜色不是红色（例如是绿色），多半是灯带那端
+ * 线序与板子不一致，把这里改成对应的值即可，重新编译烧录即可验证。
+ * 只影响输出映射，不改变动画/存储/亮度逻辑。
+ */
+#define LED_CHANNEL_SWAP_MODE 0u
 
 /**
  * 红灯通道是否参与输出。
@@ -98,6 +119,15 @@
 
 #define LED_DEFAULT_BRIGHTNESS 100u
 #define LED_DEFAULT_SPEED 50u
+/**
+ * 声控灵敏度总旋钮：0~100，**越大越灵敏**（现场只调这一个数）。
+ *
+ * 内部线性映射到判拍门限（相对超出百分比，见 LED_VOICE_BEAT_PERCENT_AT_*）：
+ *   85（默认）→ 要求 rms 比长期平均高 10%
+ *   50        → 18%
+ *   100       → 6%（最容易触发）
+ *   0         → 30%（最难触发）
+ */
 #define LED_DEFAULT_SENSITIVITY 85u
 
 /* ==================================================================== */
@@ -113,62 +143,63 @@
 /* §6 声控                                                              */
 /* ==================================================================== */
 
-#define LED_VOICE_SOURCE_ADC 1    /* 音频 ADC 采 MIC 的 PCM → 算能量（本产品用这个） */
-#define LED_VOICE_SOURCE_ENERGY 2 /* 本机 DAC 放音能量：本产品不放音，不可用 */
-
-/** 取样源；两者只能选一个，实现见 led_voice.c */
-#define LED_VOICE_SOURCE LED_VOICE_SOURCE_ADC
-
+/**
+ * MIC 走音频 ADC 的专用输入（PA1 = U1.16，PCB 网络 MICIN）。
+ * 注意：PA1 虽然也标着 AD_CH_PA1，但它是接到内部偏置网络的音频输入，
+ * 用普通 AD 通道（adc_sample）读到的只是偏置，采不到交流信号（实测数值不随敲击变化），
+ * 所以必须走 audio_adc_mic_* 的 PCM 通路。
+ */
 #define LED_VOICE_ADC_SAMPLE_RATE 16000u /* MIC 采样率（Hz） */
 #define LED_VOICE_ADC_POINTS 160u        /* 每帧点数 = 16000 × 10ms / 1000 */
 #define LED_VOICE_ADC_BUF_NUM 2u         /* 双缓冲 */
-#define LED_VOICE_ADC_GAIN 10u           /* MIC 前置增益 */
+#define LED_VOICE_ADC_GAIN 10u           /* MIC 前置增益（实测敲 MIC 峰值约 600 的档位；20 可能超出合法范围） */
 
 /**
- * 能量归一化：rms 达到该值时算 100% 强度。
- *
- * rms 口径见 led_voice.c：每个采样先右移 8 位再平方求和，所以数值上限是 2048，
- * 但满幅正弦（32767 峰）的 rms 只有 ≈ 1448（方波才接近 2048）。
- * 取 1024 的意思是"较强音乐就打满 100%"，不需要真的等到削顶。
+ * 二次增益（现场调试用）：0 = 不额外调整；建议只试 +2 / +4。
+ * 非 0 时会在基础增益之后再 `audio_adc_mic_set_gain(GAIN + EXTRA)` 一次。
+ */
+#define LED_VOICE_ADC_GAIN_EXTRA 4
+
+/**
+ * 强度归一化：rms 达到该值算 100% 强度。
+ * rms 口径见 led_voice.c：每点先右移 8 位再平方求和，上限 2048，
+ * 满幅正弦约 1448，取 1024 表示"较强音乐就打满 100%"。
  */
 #define LED_VOICE_LEVEL_FULL_SCALE 1024u
 
 /**
- * 判拍的绝对噪声底（rms）：低于它一律不算拍（只作用于"判拍"，不影响平均值统计）。
+ * 判拍门限：**相对百分比**（参考工程 AV6000C / 公版 69A2 的思路，没有绝对门限）
  *
- * 为什么需要：原来只有"rms × 灵敏度 / 100 > 长期平均"这一个相对门限，
- * 安静房间里本底噪声的自然起伏就足以超过平均值的 17%（灵敏度 85 时），
- * 于是 music_on 永远是 1、5 秒超时永不触发、20 秒轮播永远不跑。
+ *   p = (rms - 长期平均) * 100 / rms        （只在 rms > 平均时为正）
+ *   p >= beat_percent → 判一拍
  *
- * 怎么调（看 BLE 日志的 `[led] scene=.. music=.. level=..` 那一行）：
- *   - 静音时 level 应稳定在 0 ~ 1（对应 rms < 20，低于本门限，不会误判成拍）；
- *   - 正常音乐 level 一般在 10 以上（rms ≥ 100），本门限不会挡住它；
- *   - 静音时 level 常跳到 2 ~ 3（底噪偏大）→ 调大到 32 ~ 48；
- *   - 音量很小的音乐判不到拍 → 调小到 16 ~ 20，但别低于 8，否则底噪会回来。
+ * beat_percent 由灵敏度线性映射（越大越灵敏 → 要求超出得越少）：
+ *   灵敏度   0 → 30%      50 → 18%      85 → 10%      100 → 6%
+ * 端点宏一般不要直接改，要调灵敏度请改 LED_DEFAULT_SENSITIVITY。
  *
- * 注意：绝对门限只加在判拍条件里；平均值统计和"没音乐"的 5 秒超时逻辑
- * 完全不看它（否则超时时间会被底噪改变）。
+ * 为什么不再用绝对门限（原来的 min_rms）：绝对门限会把"稍微安静但相对起伏明显"
+ * 的声音整段挡掉，现场表现就是"几乎检测不到"。
  */
-#define LED_VOICE_MIN_RMS 120u
+#define LED_VOICE_BEAT_PERCENT_AT_0   30u
+#define LED_VOICE_BEAT_PERCENT_AT_100  6u
 
-/**
- * 判拍的相对门限：要求 rms > avg × (本宏/100)。
- *
- * 现场实测（办公室/房间环境，不安静）：底噪 rms 15~67、avg 30~100 波动很大，
- * 而敲 MIC / 放音乐是 600+。原来用 `rms*85/100 > avg`（≈1.18 倍）+ 门限 24，
- * 底噪一抖就判拍，music 永远不归零、20 秒轮播不跑。
- * 现在取 1.6 倍：底噪的相对起伏够不到，真实响声远高于它。
- */
-#define LED_VOICE_BEAT_RATIO 160u
+/** 相对超出百分比 → 能量（p=12 → 144，p=80 → 960，上限 LED_VOICE_ENERGY_MAX） */
+#define LED_VOICE_ENERGY_PER_PERCENT  30u
 
 /**
  * 去抖：连续多少帧满足判拍条件才算"有音乐"（1 帧 = 10ms）。
- * 单帧尖峰（开关灯、碰桌子）不再续命 5 秒；真实响声/音乐持续远超 20ms。
+ * 参考工程没有去抖，这里先按 1 帧（= 不去抖）；现场若觉得太抖再改回 2。
  */
-#define LED_VOICE_BEAT_STREAK 2u
+#define LED_VOICE_BEAT_STREAK 1u
 
-/** 预热多少个 10ms 采样后才开始判拍（200 = 2s） */
-#define LED_VOICE_WARMUP_COUNT 200u
+/**
+ * 连续多少拍峰峰值恒为 0 → 判定 AD 通道异常，重新 `adc_add_sample_ch()` 开一次。
+ * 200 拍 = 2 秒。
+ */
+#define LED_VOICE_ZERO_FRAMES_MAX 200u
+
+/** 自愈重开的最大连续尝试次数（成功一次就清零），避免死循环 */
+#define LED_VOICE_REOPEN_MAX_RETRY 5u
 
 /**
  * 多久没有判到拍就认为"没音乐"（毫秒）。
@@ -189,8 +220,8 @@
  * 参考工程是"每拍升 1、每 4 帧降 1"的连续电平跟随，单段线性回落听感上会"糊成一片"，
  * 这里前段快速离峰、后段拖尾，视觉上更接近"打一下、亮一下、然后慢慢收"。
  */
-#define LED_VOICE_DECAY_FAST_MS 260u
-#define LED_VOICE_DECAY_SLOW_MS 900u
+#define LED_VOICE_DECAY_FAST_MS 140u
+#define LED_VOICE_DECAY_SLOW_MS 420u
 #define LED_VOICE_DECAY_KNEE    400u
 
 /**
@@ -205,12 +236,20 @@
     (LED_VOICE_DECAY_KNEE * 10u / LED_VOICE_DECAY_SLOW_MS)
 
 /**
- * 静音硬门（参考工程的做法，但我们**钳位**而不是丢弃）：
- * 连续 LED_VOICE_SILENCE_MS 内每帧 rms 都低于 LED_VOICE_SILENCE_RMS，
- * 直接把能量清零 —— 环境底噪（实测 15~67）不会让灯一直亮着。
- * 不丢弃数据：下一帧 rms 一旦超过 40，静音计数立刻清零，判拍照常工作。
+ * 静音硬门（rms 口径 = 原始 ADC 交流幅度）：
+ * 连续 LED_VOICE_SILENCE_MS 内每帧 rms 都低于它，直接把能量清零。
+ * 取 30：现在 rms 不再右移，静音底噪会落在几十，30 是"明显低于说话/敲击"的位置。
  */
-#define LED_VOICE_SILENCE_RMS 40u
+#define LED_VOICE_SILENCE_RMS 30u
+
+/*
+ * 平方累加的移位（防 uint32 溢出）：
+ *   acc += (ac*ac) >> LED_VOICE_ACC_SHIFT，读出时 << (SHIFT/2) 还原
+ *   shift=4 时可安全容纳 |ac| 到约 20000，160 点帧不会溢出
+ *   （不移位时 |ac|>5000 就可能溢出，敲 MIC 时会算出荒唐的 rms）
+ */
+#define LED_VOICE_ACC_SHIFT       4u
+#define LED_VOICE_ACC_SHIFT_HALF  2u
 #define LED_VOICE_SILENCE_MS  300u
 
 /**
@@ -276,13 +315,8 @@
 #error "LED_PIXEL_COUNT 至少为 1"
 #endif
 
-#if (LED_VOICE_SOURCE != LED_VOICE_SOURCE_ADC) &&                                \
-    (LED_VOICE_SOURCE != LED_VOICE_SOURCE_ENERGY)
-#error "LED_VOICE_SOURCE 只能取 LED_VOICE_SOURCE_ADC 或 LED_VOICE_SOURCE_ENERGY"
-#endif
-
 #if (LED_PWM_FREQ_HZ < 100u)
-#error "PWM 频率过低（br25 timer 最低约 92Hz）"
+#error "PWM 频率过低(br25 timer 最低约 92Hz)"
 #endif
 
 #endif /* __USER_CONFIG_H__ */

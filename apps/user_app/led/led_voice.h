@@ -11,12 +11,12 @@
  *   ADC    音频 ADC 采 MIC → 160 点 PCM → 本模块算 rms（本产品用这个）
  *   ENERGY audio_dac_energy_get()（本机放音能量，本产品不放音，不可用）
  *
- * 判据：滑窗平均 + 绝对噪声底 + 灵敏度百分比门限，
- *   同时满足下面两条才算"这一拍有声音"：
- *       rms ≥ LED_VOICE_MIN_RMS                     —— 绝对噪声底，滤掉安静房间的底噪起伏
- *       rms × 灵敏度 / 100 > 长期平均                —— 相对门限，"比平时响"
- *   灵敏度 100 最容易触发，0 永不触发。
- *   绝对门限只作用于判拍；平均值统计和 5 秒超时不受影响。
+ * 判据（参考工程 AV6000C 的"相对百分比"，没有绝对门限）：
+ *   p = (rms - 长期平均) * 100 / rms      仅当 rms > 平均时为正
+ *   p ≥ beat_percent（由灵敏度映射，默认灵敏度 85 → 10%）→ 这一拍有声音
+ *   另外保留一个很低的静音地板 LED_VOICE_SILENCE_RMS（40）以及
+ *   LED_VOICE_BEAT_REFRACTORY_MS（60ms）不应期、LED_VOICE_BEAT_STREAK 去抖。
+ *   判到拍时能量 = p × LED_VOICE_ENERGY_PER_PERCENT（上限满档），越响越亮越快。
  */
 
 #ifndef __LED_VOICE_H__
@@ -63,15 +63,51 @@ uint8_t led_voice_is_music(void);
 uint8_t led_voice_level_0_100(void);
 
 /**
- * @brief  最近一帧的 rms 原始值（0 ~ 2048 量级）
- * @note   只读，给现场调 LED_VOICE_MIN_RMS / 灵敏度用；没数据时保持上一次的值。
+ * @brief  最近一帧的 rms 原始值（0 ~ 2048 量纲；静音 14~67，敲 MIC 约 660）
+ * @note   只读，给现场调灵敏度用；没数据时保持上一次的值。
  */
 uint16_t led_voice_last_rms(void);
 
 /**
- * @brief  当前长期平均的 rms（判拍的相对门限基准）
+ * @brief  上次清零以来的最大 rms（用来发现"1 秒采样点错过的偶发尖峰"）
+ */
+uint16_t led_voice_last_rms_max(void);
+
+/**
+ * @brief  清零"最大 rms"（通常由心跳日志打完一行后调用，实现"每秒一个窗口"）
+ */
+void led_voice_reset_rms_max(void);
+
+/**
+ * @brief  上次清零以来的最大相对百分比 p（心跳里的 p 只是采样那一瞬）
+ */
+uint16_t led_voice_last_percent_max(void);
+
+/**
+ * @brief  清零"最大 p"（与 rmsmax 同步，每秒一个窗口）
+ */
+void led_voice_reset_percent_max(void);
+
+/**
+ * @brief  当前生效的判拍门限（相对超出百分比，由灵敏度映射而来）
+ */
+uint16_t led_voice_beat_percent(void);
+
+/**
+ * @brief  最近一帧的相对超出百分比 p = (rms-avg)*100/rms
+ */
+uint16_t led_voice_last_percent(void);
+
+/**
+ * @brief  当前长期平均的 rms（快平均，约 80ms 上升 / 640ms 回落；仅显示用）
  */
 uint16_t led_voice_last_avg(void);
+
+/**
+ * @brief  判拍用的慢速平均 rms（约 300ms 上升 / 600ms 回落）
+ * @note   判拍门限基准用的是这个，连续快敲时每一下都能跳出来。
+ */
+uint16_t led_voice_last_avg_slow(void);
 
 /**
  * @brief  能量增益 0 ~ LED_VOICE_ENERGY_MAX
@@ -88,5 +124,4 @@ uint16_t led_voice_get_energy(void);
  *         所以函数名沿用库的约定，不要改名。
  */
 uint8_t get_sound_triggered_by_colorful_lights(void);
-
 #endif /* __LED_VOICE_H__ */

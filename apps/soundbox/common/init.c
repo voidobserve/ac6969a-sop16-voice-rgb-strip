@@ -203,8 +203,18 @@ __attribute__((used)) int *__errno()
 int main()
 {
 
-
 #if(CONFIG_CPU_BR25)
+
+    /*
+     * 上电白闪治理：复位后到 setup_arch() 结束有几十毫秒的空窗，
+     * 期间引脚状态不确定会让三路 NPN 同时导通（白闪）。
+     * 这里在 main() 的第一条语句就把三路 LED 脚拉低（直写寄存器，
+     * 此时 GPIO 驱动还没初始化），把窗口压到最短。
+     */
+    {
+        extern void led_pins_force_low_raw(void);
+        led_pins_force_low_raw();
+    }
 
 #if (TCFG_DEC2TWS_ENABLE ||RECORDER_MIX_EN || TCFG_DRC_ENABLE || TCFG_USER_BLE_ENABLE || TCFG_DEC_APE_ENABLE || TCFG_DEC_FLAC_ENABLE || TCFG_DEC_DTS_ENABLE || TCFG_USER_EMITTER_ENABLE)
     clock_set_sfc_max_freq(100 * 1000000, 100 * 1000000);

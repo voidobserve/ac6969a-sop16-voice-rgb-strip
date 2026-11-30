@@ -38,14 +38,21 @@
 #endif
 
 /**
- * 开机/复位定位探针（临时）：1 = 保留 [boot] / [alive] / [ble] 一串诊断打印；
- * 0 = 全部编掉（量产）。
+ * 开机/复位定位探针（临时）：1 = 保留 `[boot]` 一串诊断打印（含 `[ble]` 诊断）；0 = 全部编掉。
  *
- * 这些探针只用于 bring-up 阶段定位"上电卡在哪一步/是否软复位"，
- * 打开时还会额外注册一个 200ms 心跳定时器，量产必须为 0。
+ * 只用于 bring-up 阶段定位"上电卡在哪一步/是否软复位"。
+ * 注意它**不再**连带 200ms 的 `[alive]` 心跳 —— 那条由下面的 USER_ALIVE_DIAG_ENABLE 单独控制。
  */
 #ifndef USER_BOOT_DIAG_ENABLE
 #define USER_BOOT_DIAG_ENABLE 0
+#endif
+
+/**
+ * 200ms 存活心跳（`[alive] n t=...`）：只在排查"卡死 / 反复复位"时开，平时一定关。
+ * 与 USER_BOOT_DIAG_ENABLE 拆开，避免开 `[boot]` 探针时刷一屏 `[alive]` 盖住有用信息。
+ */
+#ifndef USER_ALIVE_DIAG_ENABLE
+#define USER_ALIVE_DIAG_ENABLE 0
 #endif
 
 /**

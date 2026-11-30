@@ -232,9 +232,13 @@ struct adc_platform_data adc_data = {
     0:2.3v  1:2.5v  2:2.7v  3:3.0v */
 	.mic_ldo_vsel  = 2,
 /*MIC电容隔直模式使用内部mic偏置(PA2)
-  本板的 MIC 偏置由 VDDIO 经 R2 在板上提供，
-  12 脚（DP/PA2/PA3）留给调试串口与红灯，所以不能再用内部偏置输出 */
-	.mic_bias_inside = 0,
+  试验：本板 MIC 走 C7 隔直耦合（TCFG_MIC_CAPLESS_ENABLE = 0），SDK 注释说明
+  "MIC 电容隔直模式使用内部 mic 偏置(PA2)"；之前这里关掉内部偏置、只靠板上
+  VDDIO 经 R2 分压，现场实测 rms 只有 3~9（敲 MIC 无反应），怀疑 MIC 输入端
+  没有正常直流工作点。这里改成 1 试一次。
+  ⚠ 若改 1 后 PCM 出现 ±30000 饱和，说明偏置冲突，改回 0。
+  ⚠ PA2 与 12 脚相邻（DP/PA2/PA3），开内部偏置时 12 脚（串口/红灯）可能受影响。 */
+	.mic_bias_inside = 1,
 /*保持内部mic偏置输出*/
 	.mic_bias_keep = 0,
 
