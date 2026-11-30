@@ -22,7 +22,7 @@
  *       只有把下面的 USER_DEBUG_UART_ENABLE 打开时才会被串口占用。
  */
 #ifndef USER_DEBUG_CONSOLE_ENABLE
-#define USER_DEBUG_CONSOLE_ENABLE 1
+#define USER_DEBUG_CONSOLE_ENABLE 0
 #endif
 
 /**

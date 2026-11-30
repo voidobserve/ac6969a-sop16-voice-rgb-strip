@@ -121,7 +121,7 @@
  * 信标期间暂停动画输出并阻塞（os_time_dly 让出 CPU），三组共约 1.8 秒；
  * 确认广播正常后请改成 0。
  */
-#define BLE_DEBUG_BEACON_ENABLE       1
+#define BLE_DEBUG_BEACON_ENABLE       0
 
 /** 蓝灯亮的时间：10 个 tick（1 tick = 10ms）= 100ms */
 #define BLE_DEBUG_BEACON_ON_TICKS     10u

@@ -61,8 +61,10 @@ static uint16_t led_voice_last_rms_value;
 static uint16_t led_voice_last_avg_value;
 /** 连续满足判拍条件的帧数（去抖，见 LED_VOICE_BEAT_STREAK） */
 static uint8_t led_voice_beat_streak;
-/** 能量增益 0 ~ LED_VOICE_ENERGY_MAX：判到拍置满，每拍线性衰减 */
+/** 能量增益 0 ~ LED_VOICE_ENERGY_MAX：判到拍置满，每拍按两段式衰减 */
 static uint16_t led_voice_energy;
+/** 连续静音的累计毫秒（达到 LED_VOICE_SILENCE_MS 就把能量清零） */
+static uint16_t led_voice_silence_ms;
 /** 灵敏度 0 ~ 100 */
 static uint8_t led_voice_sensitivity = LED_DEFAULT_SENSITIVITY;
 /** 是否已初始化 */
@@ -347,11 +349,17 @@ void led_voice_handle(void)
     led_voice_elapsed_ms += 10u;
 
     /*
-     * 能量衰减：每 10ms 减一个预除好的步长，约 LED_VOICE_DECAY_MS 回到 0。
-     * 必须放在所有早退之前 —— ADC 停采时这段也要继续走，否则能量会一直顶在满档。
+     * 能量两段式衰减（快落后慢落）：必须放在所有早退之前 ——
+     * ADC 停采时这段也要继续走，否则能量会一直顶在满档。
      */
-    if (led_voice_energy > LED_VOICE_ENERGY_DECAY_STEP) {
-        led_voice_energy -= LED_VOICE_ENERGY_DECAY_STEP;
+    if (led_voice_energy > LED_VOICE_DECAY_KNEE) {
+        if (led_voice_energy > (LED_VOICE_DECAY_KNEE + LED_VOICE_DECAY_FAST_STEP)) {
+            led_voice_energy -= LED_VOICE_DECAY_FAST_STEP;
+        } else {
+            led_voice_energy = LED_VOICE_DECAY_KNEE;
+        }
+    } else if (led_voice_energy > LED_VOICE_DECAY_SLOW_STEP) {
+        led_voice_energy -= LED_VOICE_DECAY_SLOW_STEP;
     } else {
         led_voice_energy = 0u;
     }
@@ -369,7 +377,26 @@ void led_voice_handle(void)
     }
 
     if (led_voice_read_rms(&rms) == 0u) {
-        return; /* 本拍没有新数据，统计和判拍都不动（超时上面已经判过） */
+        /* 没有新帧：按静音累计（ADC 停采时能量也必须能归零） */
+        led_voice_silence_ms = (led_voice_silence_ms < LED_VOICE_SILENCE_MS)
+                               ? (uint16_t)(led_voice_silence_ms + 10u)
+                               : led_voice_silence_ms;
+        if (led_voice_silence_ms >= LED_VOICE_SILENCE_MS) {
+            led_voice_energy = 0u;
+        }
+        return; /* 统计和判拍都不动（超时与衰减上面已经走过） */
+    }
+
+    /* 静音硬门：连续 LED_VOICE_SILENCE_MS 都低于门限 → 能量清零（钳位，不丢数据） */
+    if (rms < LED_VOICE_SILENCE_RMS) {
+        led_voice_silence_ms = (led_voice_silence_ms < LED_VOICE_SILENCE_MS)
+                               ? (uint16_t)(led_voice_silence_ms + 10u)
+                               : led_voice_silence_ms;
+        if (led_voice_silence_ms >= LED_VOICE_SILENCE_MS) {
+            led_voice_energy = 0u;
+        }
+    } else {
+        led_voice_silence_ms = 0u;
     }
 
     /* 强度归一化（0 ~ 100） */

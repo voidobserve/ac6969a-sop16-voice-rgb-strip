@@ -179,17 +179,39 @@
 
 /* ---- 能量增益（音乐 → 画面速度的唯一通道） -------------------------- */
 
-/** 能量满档值；判到一拍就置满，之后按下方步长线性衰减 */
+/** 能量满档值；判到一拍就置满，之后按下方的两段式衰减回落 */
 #define LED_VOICE_ENERGY_MAX 1000u
 
-/** 从满档线性衰减到 0 需要多少毫秒（越小越"跟手"，越大越"余音长"） */
-#define LED_VOICE_DECAY_MS 1200u
+/**
+ * 两段式衰减（快落后慢落，像打击乐的余音）：
+ *   1000 → KNEE(400)：每 10ms 减 FAST_STEP，约 LED_VOICE_DECAY_FAST_MS；
+ *   400  → 0        ：每 10ms 减 SLOW_STEP，约 LED_VOICE_DECAY_SLOW_MS。
+ * 参考工程是"每拍升 1、每 4 帧降 1"的连续电平跟随，单段线性回落听感上会"糊成一片"，
+ * 这里前段快速离峰、后段拖尾，视觉上更接近"打一下、亮一下、然后慢慢收"。
+ */
+#define LED_VOICE_DECAY_FAST_MS 260u
+#define LED_VOICE_DECAY_SLOW_MS 900u
+#define LED_VOICE_DECAY_KNEE    400u
 
 /**
- * 每 10ms 的衰减步长（预除好，避免每拍做除法）：
- * 1000 * 10 / 1200 = 8，约 125 拍（1.25 秒）回到 0。
+ * 预计算的每 10ms 步长（写成常量，10ms 节拍里不做除法）：
+ *   快段：(1000-400)*10/260 = 23 → 600/23 ≈ 26 拍 ≈ 260ms
+ *   慢段：400*10/900      = 4  → 400/4  = 100 拍 ≈ 1000ms
+ * 整段 1000 → 0 实测约 1.26 秒，但前 260ms 就掉到 40%，听感明显更"跟手"。
  */
-#define LED_VOICE_ENERGY_DECAY_STEP (LED_VOICE_ENERGY_MAX * 10u / LED_VOICE_DECAY_MS)
+#define LED_VOICE_DECAY_FAST_STEP \
+    ((LED_VOICE_ENERGY_MAX - LED_VOICE_DECAY_KNEE) * 10u / LED_VOICE_DECAY_FAST_MS)
+#define LED_VOICE_DECAY_SLOW_STEP \
+    (LED_VOICE_DECAY_KNEE * 10u / LED_VOICE_DECAY_SLOW_MS)
+
+/**
+ * 静音硬门（参考工程的做法，但我们**钳位**而不是丢弃）：
+ * 连续 LED_VOICE_SILENCE_MS 内每帧 rms 都低于 LED_VOICE_SILENCE_RMS，
+ * 直接把能量清零 —— 环境底噪（实测 15~67）不会让灯一直亮着。
+ * 不丢弃数据：下一帧 rms 一旦超过 40，静音计数立刻清零，判拍照常工作。
+ */
+#define LED_VOICE_SILENCE_RMS 40u
+#define LED_VOICE_SILENCE_MS  300u
 
 /**
  * 不应期（毫秒）：距上一拍不足这么久时忽略新拍。
