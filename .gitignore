@@ -127,3 +127,5 @@ desktop.ini
 /user_application/simulator/exports/
 # ---------------- 杰理工具链/烧录工具（本地保留，不进仓库） ----------------
 *.exe
+# 杰理烧录工具（无扩展名版本，本地保留）
+/cpu/br25/tools/isd_download
