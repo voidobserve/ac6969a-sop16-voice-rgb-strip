@@ -103,17 +103,23 @@ void WS2812FX_kick(uint8_t seg_no)
   _triggered_by_colorful_lights = 1u;
 }
 
+/** 呼吸的相位终点：一个完整循环 = 2 × LED_FULL_BRIGHTNESS(255) 步。
+ *  这里用字面量是为了不给 ws2812fx2.c 增加对 led_effect.h 的依赖。 */
+#define FX_BREATH_PHASE_END  ((uint32_t)2u * 255u)
+
 /**
- * 2. 呼吸专用：只把**亮度相位**清零，绝不动颜色索引。
- *    呼吸里 counter_mode_step = 亮度相位、aux_param = 颜色索引，
- *    所以这里 only 清 counter_mode_step（下一次从"黑"重新起亮 = 一次快速呼吸）。
+ * 2. 呼吸专用：把**亮度相位**推到"差一步就满一个循环"，绝不动颜色索引。
+ *    呼吸里 counter_mode_step = 亮度相位、aux_param = 颜色索引；
+ *    下一帧效果自己会完成收尾（aux_param++ 换色、dest_color 重载、亮度归 0），
+ *    于是"一次快速呼吸 + 换一个新颜色"同时发生。
+ *    ⚠ 不能直接清零：清零会让循环永远走不完 → aux_param 永远不加 → 颜色卡在第 0 个。
  */
 void WS2812FX_breath_restart(uint8_t seg_no)
 {
   Segment_runtime *rt = seg_runtime_of(seg_no);
 
   if(rt != NULL) {
-    rt->counter_mode_step = 0u;   /* 呼吸：亮度相位 */
+    rt->counter_mode_step = FX_BREATH_PHASE_END - 1u;
     rt->next_time = 0u;
   }
   _triggered_by_colorful_lights = 1u;

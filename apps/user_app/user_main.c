@@ -76,6 +76,10 @@ static void user_main_task(void *priv)
 {
 #if (USER_DEBUG_CONSOLE_ENABLE || USER_DEBUG_UART_ENABLE)
     uint16_t log_tick = 0u;
+    /** 5 秒窗口内的最大能量（[energy] 行用） */
+    uint16_t energy_max_window = 0u;
+    /** 距上一次 [energy] 已经过了几秒 */
+    uint8_t energy_log_sec = 0u;
 #endif
 
     (void)priv;
@@ -102,25 +106,43 @@ static void user_main_task(void *priv)
         led_controller_tick_10ms();
 
 #if (USER_DEBUG_CONSOLE_ENABLE || USER_DEBUG_UART_ENABLE)
+        /* 每拍记录能量峰值，给"每 5 秒一行"的 [energy] 用 */
+        {
+            const led_context_t *ctx_tick = led_controller_get();
+
+            if (ctx_tick->energy > energy_max_window) {
+                energy_max_window = ctx_tick->energy;
+            }
+        }
+
         /* 每秒打一条：场景 / 能量 / 原始 rms / 长期平均 / 门限 / 轮播计时 */
         log_tick++;
         if (log_tick >= (uint16_t)USER_MAIN_LOG_TICKS) {
             const led_context_t *context = led_controller_get();
 
             log_tick = 0u;
-            USER_LED_LOG("[led] scene=%u energy=%u rms=%u rmsmax=%u pmax=%u avg=%u avgslow=%u thr=%u hold=%u\n",
+            USER_LED_LOG("[led] scene=%u energy=%u lvlL=%u lvlH=%u envL=%u envH=%u "
+                         "floorL=%u floorH=%u agcL=%u agcH=%u hold=%u\n",
                              (unsigned)context->param.scene_id,
                              (unsigned)context->energy,
-                             (unsigned)led_voice_last_rms(),
-                             (unsigned)led_voice_last_rms_max(),
-                             (unsigned)led_voice_last_percent_max(),
-                             (unsigned)led_voice_last_avg(),
-                             (unsigned)led_voice_last_avg_slow(),
-                             (unsigned)led_voice_beat_percent(),
+                             (unsigned)led_voice_level_low(),
+                             (unsigned)led_voice_level_high(),
+                             (unsigned)led_voice_last_env_low(),
+                             (unsigned)led_voice_last_env_high(),
+                             (unsigned)led_voice_last_floor_low(),
+                             (unsigned)led_voice_last_floor_high(),
+                             (unsigned)led_voice_last_agc_low(),
+                             (unsigned)led_voice_last_agc_high(),
                              (unsigned)context->scene_hold_ms);
-            /* 每秒一个统计窗口：打完这行就把两个"窗口最大值"清零 */
-            led_voice_reset_rms_max();
-            led_voice_reset_percent_max();
+
+            /* 每 5 秒再打一行能量采样（不刷屏），便于看"触发密度" */
+            energy_log_sec++;
+            if (energy_log_sec >= 5u) {
+                energy_log_sec = 0u;
+                USER_LED_LOG("[energy] now=%u (最近5秒最大 %u)\n",
+                             (unsigned)context->energy, (unsigned)energy_max_window);
+                energy_max_window = 0u;
+            }
         }
 #endif
     }

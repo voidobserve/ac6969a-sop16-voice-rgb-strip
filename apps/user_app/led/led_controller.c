@@ -49,6 +49,8 @@ static uint8_t led_controller_is_first_tick = 1u;
 
 /** 上一拍的"有音乐"状态，用于只在翻转时打日志 */
 static uint8_t led_controller_music_was_on;
+/** 上一次打印/记录的场景号，用于 [scene] 日志 */
+static uint8_t led_controller_last_scene;
 
 /** 1 = 默认参数还没落盘（推迟到第一次 10ms 节拍再写 flash） */
 static uint8_t led_controller_need_first_save;
@@ -199,15 +201,15 @@ void led_controller_tick_10ms(void)
         led_controller_music_was_on = led_context.music_on;
 #if USER_DEBUG_CONSOLE_ENABLE
         /* 双通道：串口诊断开着时 ble_debug_printf 同时打串口 */
-        ble_debug_printf("[led] music %s rms=%u avg=%u\n",
+        ble_debug_printf("[led] music %s envL=%u envH=%u\n",
                          (led_context.music_on != 0u) ? "on" : "off",
-                         (unsigned)led_voice_last_rms(),
-                         (unsigned)led_voice_last_avg());
+                         (unsigned)led_voice_last_env_low(),
+                         (unsigned)led_voice_last_env_high());
 #elif USER_DEBUG_UART_ENABLE
-        printf("[led] music %s rms=%u avg=%u\n",
+        printf("[led] music %s envL=%u envH=%u\n",
                (led_context.music_on != 0u) ? "on" : "off",
-               (unsigned)led_voice_last_rms(),
-               (unsigned)led_voice_last_avg());
+               (unsigned)led_voice_last_env_low(),
+               (unsigned)led_voice_last_env_high());
 #endif
     }
 
@@ -230,6 +232,14 @@ void led_controller_tick_10ms(void)
 
     /* 3. 切了场景才重配段，避免每拍重置动画相位 */
     if (scene_changed != 0u) {
+#if USER_DEBUG_CONSOLE_ENABLE
+        ble_debug_printf("[scene] %u -> %u\n", (unsigned)led_controller_last_scene,
+                         (unsigned)led_context.param.scene_id);
+#elif USER_DEBUG_UART_ENABLE
+        printf("[scene] %u -> %u\n", (unsigned)led_controller_last_scene,
+               (unsigned)led_context.param.scene_id);
+#endif
+        led_controller_last_scene = led_context.param.scene_id;
         (void)led_effect_set_scene(led_context.param.scene_id, led_context.param.speed);
     }
 

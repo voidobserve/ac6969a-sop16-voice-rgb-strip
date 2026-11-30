@@ -18,6 +18,8 @@
 #include "led_controller.h"
 #include "user_config.h"
 #include "ws2812fx_effect.h"
+#include "led_voice.h"
+#include "system/includes.h"   /* timer_get_ms()：拍动作闸门 + [beat] 的 dt 调试打印 */
 
 /** 库兼容层的占位对象（库里流星灯效果会读它的 meteor 成员） */
 led_lib_state_t led_state;
@@ -79,16 +81,19 @@ typedef struct {
  *   暴闪：50% → 段速度 1000 → 周期 1000ms，**亮/灭各 500ms**
  */
 static const led_effect_desc_t led_effect_table[LED_SCENE_NUM] = {
-    {colorful_lights_breathing, 4500u, 200u, LED_EFFECT_FAST_SPEED_BREATH}, /* 七彩呼吸 4.7s/循环 */
-    {colorful_lights_jump,      3800u, 200u, LED_EFFECT_FAST_SPEED_JUMP},   /* 七彩跳变 2s/换色 */
-    {colorful_lights_flash,     1900u, 100u, LED_EFFECT_FAST_SPEED_FLASH},  /* 七彩暴闪 亮灭各 0.5s */
+    {colorful_lights_breathing, 5200u, 200u, LED_EFFECT_FAST_SPEED_BREATH}, /* 呼吸 5.4s/循环，快档 240 */
+    {colorful_lights_jump,      3800u, 200u, LED_EFFECT_FAST_SPEED_JUMP},   /* 跳变 2.0s/换色，快档 120 */
+    {colorful_lights_flash,     1900u, 100u, LED_EFFECT_FAST_SPEED_FLASH},  /* 暴闪 亮灭各 0.5s，快档 60 */
 };
 
 /** 上一次真正写进库的段速度；0xFFFF = 还没写过（强制第一次一定写） */
 static uint16_t led_effect_applied_speed = 0xFFFFu;
 
-/** 上一次的能量，用于识别"刚跨过阈值"的那一拍 */
+/** 上一次能量，用于识别"刚跨过阈值"的那一拍 */
 static uint16_t led_effect_last_energy;
+
+/** 上一次"拍动作"（呼吸重启 / 换色）的时刻，用于限流，避免自己打断自己 */
+static uint32_t led_effect_last_beat_action_ms;
 
 /**
  * @brief  百分比线性插值出段速度
@@ -198,21 +203,38 @@ void led_effect_set_energy(uint16_t energy)
      */
     if ((energy >= LED_EFFECT_BEAT_ENERGY) &&
         (led_effect_last_energy < LED_EFFECT_BEAT_ENERGY)) {
+        uint32_t now_ms = (uint32_t)timer_get_ms();
+        uint32_t since_ms = now_ms - led_effect_last_beat_action_ms;
+
         led_effect_last_energy = energy;
 
+        /*
+         * 速度永远照常拉满 —— 这一步不受闸门限制，
+         * 所以即使"动作"被限流，画面也是立刻加速的。
+         */
         led_effect_applied_speed = fast;
         WS2812FX_setSpeed_seg(0u, fast);
 
         /*
          * 按效果分别处理（三个效果里字段语义不同，不能混用）：
-         *   呼吸：counter_mode_step 是**亮度相位** → 只清它，颜色索引(aux_param)保持
+         *   呼吸：counter_mode_step 是**亮度相位** → 重启一次呼吸（顺带换色）
          *   跳变/暴闪：counter_mode_step 是**颜色索引** → 前进一格
-         * 之前两者共用一个钩子，才出现"每次敲击都回到第 0 个颜色"。
+         *
+         * 但两者都要限流：现场触发密度是 4 次/秒（dt 190~500ms），
+         * 而呼吸一次快档要 0.5s、跳变/暴闪一帧 120ms，
+         * 不限流就会"每次动作都被下一拍打断"，观感是颜色乱跳而不是跟着敲击走。
          */
         if (scene_id == (uint8_t)LED_SCENE_BREATH_RAINBOW) {
-            WS2812FX_breath_restart(0u);
+            if (since_ms >= LED_EFFECT_BEAT_MIN_RESTART_MS) {
+                led_effect_last_beat_action_ms = now_ms;
+                WS2812FX_breath_restart(0u);
+            }
+            /* 间隔不够：只加速，不重启，让它把当前这次呼吸走完 */
         } else {
-            WS2812FX_beat_step(0u);
+            if (since_ms >= LED_EFFECT_BEAT_MIN_STEP_MS) {
+                led_effect_last_beat_action_ms = now_ms;
+                WS2812FX_beat_step(0u);
+            }
         }
 
 #ifdef WS2812FX_DEBUG_SEG
@@ -221,11 +243,19 @@ void led_effect_set_energy(uint16_t energy)
             uint16_t ax = 0u;
             uint16_t cn = 0u;
             uint16_t sp = 0u;
+            static uint32_t last_beat_ms;
+            uint32_t dt_ms = (last_beat_ms != 0u) ? (now_ms - last_beat_ms) : 0u;
+
+            last_beat_ms = now_ms;
 
             WS2812FX_debug_seg(0u, &st, &ax, &cn, &sp);
-            printf("[beat] scene=%u energy=%u step=%u aux=%u cn=%u speed=%u\n",
-                   (unsigned)scene_id, (unsigned)energy,
-                   (unsigned)st, (unsigned)ax, (unsigned)cn, (unsigned)sp);
+            printf("[beat] scene=%u band=%s energy=%u lvlL=%u lvlH=%u envL=%u envH=%u dt=%ums\n",
+                   (unsigned)scene_id,
+                   led_voice_last_band_name(),
+                   (unsigned)energy,
+                   (unsigned)led_voice_level_low(), (unsigned)led_voice_level_high(),
+                   (unsigned)led_voice_last_env_low(), (unsigned)led_voice_last_env_high(),
+                   (unsigned)dt_ms);
         }
 #endif
         return;

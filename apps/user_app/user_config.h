@@ -120,15 +120,64 @@
 #define LED_DEFAULT_BRIGHTNESS 100u
 #define LED_DEFAULT_SPEED 50u
 /**
- * 声控灵敏度总旋钮：0~100，**越大越灵敏**（现场只调这一个数）。
- *
- * 内部线性映射到判拍门限（相对超出百分比，见 LED_VOICE_BEAT_PERCENT_AT_*）：
- *   85（默认）→ 要求 rms 比长期平均高 10%
- *   50        → 18%
- *   100       → 6%（最容易触发）
- *   0         → 30%（最难触发）
+ * 声控灵敏度：0~100，**只作为 AGC 门限的系数**（0~100，越大越灵敏）。
+ * 现在判拍是"低频包络 + 噪声门 + AGC"，噪声门和 AGC 会自动适应环境，
+ * 一般**不需要再调这个值**；只有现场觉得"太容易/太难触发"才动它。
+ *   sensitivity 85 → 门限约 48% × AGC 峰值（默认）
+ *   sensitivity 100 → 45%
+ *   sensitivity 0   → 70%
  */
 #define LED_DEFAULT_SENSITIVITY 85u
+
+/* ---- 判拍核心（WLED / FastLED 思路）--------------------------------- */
+
+/** 一阶低通系数 Q8：15/256 ≈ 0.059 ≈ 2π×150Hz/16000Hz */
+#define LED_VOICE_LP_ALPHA_Q8 15u
+
+/** 噪声门上升条件：只有 env 超过门限的 1.8 倍（×10/10）才允许慢升 */
+#define LED_VOICE_FLOOR_RISE_RATIO 18u
+
+/** AGC 峰值下限（避免除以 0 / 过度放大） */
+#define LED_VOICE_AGC_MIN 50u
+
+/*
+ * Squelch：低频包络的**绝对**下限（env 量纲，非百分比）。
+ * 相对门限在极安静环境会失效（floor≈0、AGC 放大底噪），这一道兜住：
+ *   现场实测：安静房间 env 34~190，敲击 env 3000~12800
+ *   取值 600 时，底噪完全进不来，而正常说话/敲击远高于它。
+ */
+#define LED_VOICE_ENV_MIN_ABS 600u
+
+/*
+ * AGC 峰值衰减除数（每 10ms 执行一次 agc -= agc / DIV）：
+ *   半衰期 ≈ DIV × 6.93ms
+ *     256 → 1.8s（太短：连续敲击时第三、四下 lvl 会掉到门限以下）
+ *     512 → 3.5s
+ *     640 → 4.4s（当前值）
+ *    1024 → 7.1s（更长，但环境突然变大声时恢复慢）
+ */
+#define LED_VOICE_AGC_DECAY_DIV 640u
+
+/** 门限里"AGC 峰值百分比"的基数（灵敏度会在此基础上再加 0~25%） */
+#define LED_VOICE_AGC_THR_BASE 45u
+
+/** 归一化音量低于它不算拍（挡住寂静时的抖动） */
+#define LED_VOICE_BEAT_LEVEL_MIN 25u
+
+/**
+ * 中高频路的绝对下限（env 量纲）：高频噪声比低频更常见，先给 1200。
+ * 现场若"拍手/响指不触发"，降到 800；若"环境噪声频繁触发高频路"，加到 1600。
+ */
+#define LED_VOICE_ENV_HIGH_MIN_ABS 2500u
+
+/** 中高频路的归一化音量门限（比低频路更严一点） */
+#define LED_VOICE_BEAT_LEVEL_MIN_HIGH 30u
+
+/** 中高频路的 AGC 衰减分母（比低频路略快，避免高频拖尾） */
+#define LED_VOICE_AGC_DECAY_DIV_HIGH 512u
+
+/** 两拍之间的最小间隔（毫秒）：WLED 也是 ~80~100ms，这里取 100 */
+#define LED_VOICE_BEAT_MIN_INTERVAL_MS 100u
 
 /* ==================================================================== */
 /* §5 场景轮播                                                          */
@@ -161,39 +210,7 @@
 #define LED_VOICE_ADC_GAIN_EXTRA 4
 
 /**
- * 强度归一化：rms 达到该值算 100% 强度。
- * rms 口径见 led_voice.c：每点先右移 8 位再平方求和，上限 2048，
- * 满幅正弦约 1448，取 1024 表示"较强音乐就打满 100%"。
- */
-#define LED_VOICE_LEVEL_FULL_SCALE 1024u
-
-/**
- * 判拍门限：**相对百分比**（参考工程 AV6000C / 公版 69A2 的思路，没有绝对门限）
- *
- *   p = (rms - 长期平均) * 100 / rms        （只在 rms > 平均时为正）
- *   p >= beat_percent → 判一拍
- *
- * beat_percent 由灵敏度线性映射（越大越灵敏 → 要求超出得越少）：
- *   灵敏度   0 → 30%      50 → 18%      85 → 10%      100 → 6%
- * 端点宏一般不要直接改，要调灵敏度请改 LED_DEFAULT_SENSITIVITY。
- *
- * 为什么不再用绝对门限（原来的 min_rms）：绝对门限会把"稍微安静但相对起伏明显"
- * 的声音整段挡掉，现场表现就是"几乎检测不到"。
- */
-#define LED_VOICE_BEAT_PERCENT_AT_0   30u
-#define LED_VOICE_BEAT_PERCENT_AT_100  6u
-
-/** 相对超出百分比 → 能量（p=12 → 144，p=80 → 960，上限 LED_VOICE_ENERGY_MAX） */
-#define LED_VOICE_ENERGY_PER_PERCENT  30u
-
-/**
- * 去抖：连续多少帧满足判拍条件才算"有音乐"（1 帧 = 10ms）。
- * 参考工程没有去抖，这里先按 1 帧（= 不去抖）；现场若觉得太抖再改回 2。
- */
-#define LED_VOICE_BEAT_STREAK 1u
-
-/**
- * 连续多少拍峰峰值恒为 0 → 判定 AD 通道异常，重新 `adc_add_sample_ch()` 开一次。
+ * 连续多少拍拿不到新帧 → 判定音频 ADC 停采，重新开一次。
  * 200 拍 = 2 秒。
  */
 #define LED_VOICE_ZERO_FRAMES_MAX 200u
@@ -220,8 +237,8 @@
  * 参考工程是"每拍升 1、每 4 帧降 1"的连续电平跟随，单段线性回落听感上会"糊成一片"，
  * 这里前段快速离峰、后段拖尾，视觉上更接近"打一下、亮一下、然后慢慢收"。
  */
-#define LED_VOICE_DECAY_FAST_MS 140u
-#define LED_VOICE_DECAY_SLOW_MS 420u
+#define LED_VOICE_DECAY_FAST_MS 100u
+#define LED_VOICE_DECAY_SLOW_MS 260u
 #define LED_VOICE_DECAY_KNEE    400u
 
 /**
@@ -235,28 +252,9 @@
 #define LED_VOICE_DECAY_SLOW_STEP \
     (LED_VOICE_DECAY_KNEE * 10u / LED_VOICE_DECAY_SLOW_MS)
 
-/**
- * 静音硬门（rms 口径 = 原始 ADC 交流幅度）：
- * 连续 LED_VOICE_SILENCE_MS 内每帧 rms 都低于它，直接把能量清零。
- * 取 30：现在 rms 不再右移，静音底噪会落在几十，30 是"明显低于说话/敲击"的位置。
- */
-#define LED_VOICE_SILENCE_RMS 30u
 
-/*
- * 平方累加的移位（防 uint32 溢出）：
- *   acc += (ac*ac) >> LED_VOICE_ACC_SHIFT，读出时 << (SHIFT/2) 还原
- *   shift=4 时可安全容纳 |ac| 到约 20000，160 点帧不会溢出
- *   （不移位时 |ac|>5000 就可能溢出，敲 MIC 时会算出荒唐的 rms）
- */
-#define LED_VOICE_ACC_SHIFT       4u
-#define LED_VOICE_ACC_SHIFT_HALF  2u
 #define LED_VOICE_SILENCE_MS  300u
 
-/**
- * 不应期（毫秒）：距上一拍不足这么久时忽略新拍。
- * 一个鼓点的能量会持续几十毫秒，不去抖会被判成好几拍、能量一直顶在满档。
- */
-#define LED_VOICE_BEAT_REFRACTORY_MS 60u
 
 /* ---- 能量对画面速度的调制 ------------------------------------------ */
 
@@ -267,7 +265,7 @@
  *   跳变：1000(0%) → 200，满档 120 = 每 120ms 换一个颜色
  *   暴闪： 400(0%) → 100，满档 60  = 亮/灭各 30ms
  */
-#define LED_EFFECT_FAST_SPEED_BREATH 200u
+#define LED_EFFECT_FAST_SPEED_BREATH 240u
 #define LED_EFFECT_FAST_SPEED_JUMP   120u
 #define LED_EFFECT_FAST_SPEED_FLASH  60u
 
@@ -285,6 +283,16 @@
  * 跳变/暴闪会额外把速度压到最快档一次，保证"当拍就换色"。
  */
 #define LED_EFFECT_BEAT_ENERGY 200u
+
+/**
+ * 每拍动作的最短间隔（避免"自己打断自己"）：
+ *   呼吸：一次快档呼吸约 0.5 秒，重启间隔取 320ms —— 最快每 320ms 重启一次，
+ *         不会出现"上一次呼吸还没走完就被下一拍打断"（现场表现为颜色乱跳）。
+ *   跳变/暴闪：快档约 120ms 一帧，换色间隔取 130ms —— 既跟手又不乱。
+ * 注意：**速度照常拉满**不受这个闸门限制，只有"重启/换色"这两个动作被限制。
+ */
+#define LED_EFFECT_BEAT_MIN_RESTART_MS 320u
+#define LED_EFFECT_BEAT_MIN_STEP_MS    130u
 
 /* ==================================================================== */
 /* §7 存盘                                                              */
