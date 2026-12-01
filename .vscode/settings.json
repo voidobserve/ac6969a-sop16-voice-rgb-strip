@@ -29,6 +29,6 @@
     "C_Cpp.formatting": "clangFormat", // 使用 clang-format 进行格式化
     "Codegeex.RepoIndex": true,
     "taskManager.favorites": [
-        "project-base-on-ws281x-lib/Workspace/all"
+        "ac6969a-sop16-voice-rgb-strip/Workspace/all"
     ],
 }
