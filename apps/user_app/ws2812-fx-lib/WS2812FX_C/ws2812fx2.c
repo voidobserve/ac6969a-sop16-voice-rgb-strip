@@ -117,9 +117,21 @@ void WS2812FX_kick(uint8_t seg_no)
 void WS2812FX_breath_restart(uint8_t seg_no)
 {
   Segment_runtime *rt = seg_runtime_of(seg_no);
+  Segment *seg = seg_of(seg_no);
 
   if(rt != NULL) {
-    rt->counter_mode_step = FX_BREATH_PHASE_END - 1u;
+    /*
+     * 1) 颜色索引前进一格，并置"立即换色"标志让效果当帧重载 dest_color。
+     *    呼吸效果平时只在走完一整轮（counter_mode_step >= 510）时才换色，
+     *    而拍子间隔通常比一轮还短，靠效果自己换永远等不到。
+     * 2) 亮度相位直接推到峰值 255：下一帧立刻全亮，随后自然衰减到暗，
+     *    形成"一次明亮的脉冲"，肉眼最容易和声音对上。
+     */
+    if(seg != NULL && seg->c_n != 0u) {
+      rt->counter_mode_step = 255u;
+      rt->aux_param = (u16)((rt->aux_param + 1u) % seg->c_n);
+      rt->aux_param2 |= RECOLOR;
+    }
     rt->next_time = 0u;
   }
   _triggered_by_colorful_lights = 1u;

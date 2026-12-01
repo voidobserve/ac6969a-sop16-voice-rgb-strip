@@ -109,6 +109,16 @@ typedef char __FlashStringHelper;
 #define SET_CYCLE       (_seg_rt->aux_param2 |=  CYCLE)
 #define CLR_CYCLE       (_seg_rt->aux_param2 &= ~CYCLE)
 #define CLR_FRAME_CYCLE (_seg_rt->aux_param2 &= ~(FRAME | CYCLE))
+/*
+ * 本移植版新增：声控"立即换色"标志（复用 aux_param2 的空闲位 BIT(5)）。
+ * 呼吸效果平时只在走完一整轮循环（counter_mode_step >= 2*LED_FULL_BRIGHTNESS）
+ * 时才让 aux_param + 1 并重载 dest_color；而每拍都要换色时，拍子间隔往往比一次
+ * 循环还短，永远走不到那一步。置上这个标志后，效果会在当帧按当前 aux_param
+ * 重载 dest_color，于是"每拍换色"不依赖循环是否走完。
+ */
+#define RECOLOR         ((uint8_t)B00100000)
+#define SET_RECOLOR     (_seg_rt->aux_param2 |=  RECOLOR)
+#define CLR_RECOLOR     (_seg_rt->aux_param2 &= ~RECOLOR)
 
 #define MODE_COUNT 63 //(sizeof(_names)/sizeof(_names[0]))
 

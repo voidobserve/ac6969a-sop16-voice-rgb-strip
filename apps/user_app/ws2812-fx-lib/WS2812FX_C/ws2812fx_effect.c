@@ -4263,6 +4263,16 @@ u16 colorful_lights_breathing(void)
         }
     }
 
+    /*
+     * 声控"立即换色"：钩子已经把 aux_param 指到了下一个颜色，这里只要重载
+     * dest_color 就能当帧生效（否则要等循环走完才会换色）。
+     */
+    if (_seg_rt->aux_param2 & RECOLOR)
+    {
+        _seg_rt->aux_param2 &= ~RECOLOR;
+        dest_color = _seg->colors[_seg_rt->aux_param];
+    }
+
     u32 color = WS2812FX_color_blend(BLACK, dest_color, (u8)brightness);
     Adafruit_NeoPixel_fill(color, _seg->start, _seg_len);
 

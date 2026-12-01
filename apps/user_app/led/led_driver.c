@@ -82,7 +82,23 @@ static uint8_t led_driver_dim(uint8_t value_0_255)
  */
 static uint16_t led_driver_byte_to_duty(uint8_t value_0_255)
 {
-    uint16_t duty = (uint16_t)(((uint32_t)value_0_255 * LED_DUTY_FULL) / 255u);
+    uint32_t linear = value_0_255;
+
+#if (LED_GAMMA_ENABLE != 0)
+    /*
+     * 亮度做伽马校正（约 2.0）：人眼对亮度的感知不是线性的，12V 灯带在
+     * 50% 占空比时看起来已经有 70% 那么亮，所以线性调光会让"呼吸"的下降段
+     * 几乎看不出来 —— 只有在最底部 10% 才明显变暗。
+     * 这里把占空比改成 value²/255，低亮度段拉开、高亮度段压扁，
+     * 呼吸、渐变、跳变的明暗过渡都会变得可见。
+     *   value=255 → 255（满亮不变）
+     *   value=128 → 64 （约 25% 占空比）
+     *   value= 64 → 16 （约 6% 占空比）
+     */
+    linear = ((uint32_t)value_0_255 * value_0_255) / 255u;
+#endif
+
+    uint16_t duty = (uint16_t)((linear * LED_DUTY_FULL) / 255u);
 
 #if (LED_ACTIVE_LEVEL == 0)
     duty = (uint16_t)(LED_DUTY_FULL - duty); /* 共阳直驱：低电平点亮 */

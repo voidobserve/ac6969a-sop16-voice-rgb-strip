@@ -1565,7 +1565,24 @@ void app_audio_output_init(void)
 
     struct audio_dac_trim dac_trim;
     int len = syscfg_read(CFG_DAC_TRIM_INFO, (void *)&dac_trim, sizeof(dac_trim));
-    if (len != sizeof(dac_trim) || dac_trim.left == 0 || dac_trim.right == 0) {
+    /*
+     * 【本项目修改】每次都强制走"重新校准 DAC"这条路径。
+     *
+     * 现象：同一份固件，擦除 flash+VM 后第一次上电 MIC 正常，之后每次上电 MIC 只
+     * 剩底噪（peak 150~400，正常 1000+），且 close/open、audio_adc_init、软复位都
+     * 救不回来；只有再擦一次 VM 才恢复。
+     *
+     * 定位过程：枚举 VM 键后确认只要把 CFG_DAC_TRIM_INFO 清零（迫使下面的条件成立、
+     * 重新执行 audio_dac_do_trim）MIC 就恢复正常；而"读到旧校准值、只调
+     * audio_dac_set_trim_value"的那条路径会让 MIC 变聋。
+     * 也就是说：DAC 校准这一步会顺带把共享的音频模拟块（含 MIC 偏置/LDO）配置正确，
+     * 只回填旧校准值则会破坏它。
+     *
+     * 本产品没有喇叭（AUDIO_OUTPUT_WAY = DAC），DAC 校准本身没有副作用，
+     * 所以这里无条件校准，保证每次上电 MIC 都正常。
+     */
+    if (1) {
+        (void)len;
         audio_dac_do_trim(&dac_hdl, &dac_trim, 0);
         syscfg_write(CFG_DAC_TRIM_INFO, (void *)&dac_trim, sizeof(dac_trim));
     } else {

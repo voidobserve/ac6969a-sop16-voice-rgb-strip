@@ -238,7 +238,7 @@ struct adc_platform_data adc_data = {
   没有正常直流工作点。这里改成 1 试一次。
   ⚠ 若改 1 后 PCM 出现 ±30000 饱和，说明偏置冲突，改回 0。
   ⚠ PA2 与 12 脚相邻（DP/PA2/PA3），开内部偏置时 12 脚（串口/红灯）可能受影响。 */
-	.mic_bias_inside = 1,
+	.mic_bias_inside = 0,
 /*保持内部mic偏置输出*/
 	.mic_bias_keep = 0,
 

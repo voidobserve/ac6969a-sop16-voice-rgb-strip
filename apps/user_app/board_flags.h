@@ -23,6 +23,12 @@
  */
 #ifndef USER_DEBUG_CONSOLE_ENABLE
 #define USER_DEBUG_CONSOLE_ENABLE 0
+/*
+ * ⚠ 依赖关系：本开关为 1 时必须保持板级 TCFG_APP_BT_EN = 1。
+ *   BLE 调试控制台跑在蓝牙协议栈上，关掉蓝牙线程后 GATT 服务不会被注册，
+ *   表现为"手机能搜到广播但连不上/没有 NUS 服务"。
+ *   反之 TCFG_APP_BT_EN = 0 时请把本开关也置 0（否则白占代码空间）。
+ */
 #endif
 
 /**
